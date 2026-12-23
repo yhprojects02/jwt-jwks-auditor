@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JWT JWKS Auditor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">JWT JWKS Auditor</div>
+      <div class="topbar-meta">
+        <span class="meta-text" id="engineMeta">PHP 8.2 OpenSSL · Stateless memory</span>
+        <button type="button" class="motion-toggle" id="motionToggle" aria-pressed="true">Motion: On</button>
+      </div>
+    </div>
+  </header>
+
+  <section class="masthead">
+    <div class="masthead-left">
+      <h1>Verify JWT signatures and catch auth policy flaws</h1>
+      <p class="masthead-copy">Drop real HAR captures, JWKS keysets, PEM public keys, or raw Bearer tokens to run live OpenSSL verification and RFC 8725 security checks in memory.</p>
+    </div>
+    <div class="masthead-right" id="verdictPanel">
+      <div class="verdict-row">
+        <span class="verdict-label">Audit verdict</span>
+        <span class="verdict-value" id="verdictValue">Ready</span>
+      </div>
+      <div class="verdict-metrics">
+        <div class="metric-cell">
+          <span class="metric-label">Security score</span>
+          <span class="metric-num" id="scoreValue">100</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Signature</span>
+          <span class="metric-num" id="sigValue">VALID</span>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Token size</span>
+          <span class="metric-num" id="bytesValue">0 B</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="studio">
+    <aside class="rail">
+      <section class="rail-block">
+        <h2>Upload your files</h2>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload HAR, HTTP, JWKS JSON, PEM, or token text files">
+          <input type="file" id="fileInput" multiple accept=".har,.http,.json,.pem,.pub,.crt,.txt,.log" hidden>
+          <p class="dropzone-title">Drop .har, jwks.json, .pem, .http, or .txt</p>
+          <p class="dropzone-hint">Click to browse local files. Tokens stay in RAM only.</p>
+        </div>
+        <div class="upload-status" id="uploadStatus"></div>
+        <div class="extracted-list" id="extractedList" hidden></div>
+      </section>
+
+      <section class="rail-block">
+        <h2>Token and verification key</h2>
+        <label class="field-label" for="tokenInput">JWT (raw or Bearer header)</label>
+        <textarea id="tokenInput" class="code-input" rows="4" spellcheck="false" placeholder="eyJhbGciOiJSUzI1NiIsImtpZCI6Ii4uLiJ9..."></textarea>
+
+        <div class="segmented" role="tablist" aria-label="Verification key type">
+          <button type="button" class="seg-btn active" data-key-mode="jwks">JWKS JSON</button>
+          <button type="button" class="seg-btn" data-key-mode="pem">PEM Key</button>
+          <button type="button" class="seg-btn" data-key-mode="hmac">HMAC Secret</button>
+        </div>
+
+        <div id="keyModeJwks">
+          <label class="field-label" for="jwksInput">JWKS keyset JSON</label>
+          <textarea id="jwksInput" class="code-input" rows="5" spellcheck="false" placeholder='{"keys": [{"kty": "RSA", "kid": "...", "n": "...", "e": "AQAB"}]}'></textarea>
+        </div>
+        <div id="keyModePem" hidden>
+          <label class="field-label" for="pemInput">Public key or certificate PEM</label>
+          <textarea id="pemInput" class="code-input" rows="5" spellcheck="false" placeholder="-----BEGIN PUBLIC KEY-----"></textarea>
+        </div>
+        <div id="keyModeHmac" hidden>
+          <label class="field-label" for="hmacInput">Shared HMAC secret</label>
+          <input type="text" id="hmacInput" class="text-input" spellcheck="false" placeholder="Enter HS256 / HS384 / HS512 secret">
+        </div>
+      </section>
+
+      <section class="rail-block">
+        <h2>Policy constraints</h2>
+        <label class="field-label" for="expectedIss">Expected issuer (iss)</label>
+        <input type="text" id="expectedIss" class="text-input" placeholder="https://auth.example.com">
+
+        <label class="field-label" for="expectedAud">Expected audience (aud)</label>
+        <input type="text" id="expectedAud" class="text-input" placeholder="https://api.example.com/v2">
+
+        <label class="field-label" for="clockSkew">Clock skew tolerance (seconds)</label>
+        <input type="number" id="clockSkew" class="text-input" min="0" max="600" value="60">
+
+        <button type="button" class="primary-btn" id="runAuditBtn">Run security audit</button>
+      </section>
+
+      <section class="rail-block">
+        <h2>Sample scenarios</h2>
+        <div class="preset-list" id="presetList"></div>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <div class="stage-bar">
+        <div class="tabs" role="tablist" aria-label="Audit views">
+          <button type="button" class="tab-btn active" data-tab="findings">Findings</button>
+          <button type="button" class="tab-btn" data-tab="claims">Decoded claims</button>
+          <button type="button" class="tab-btn" data-tab="snippets">Hardened code</button>
+          <button type="button" class="tab-btn" data-tab="report">Audit report</button>
+        </div>
+        <div class="export-actions">
+          <button type="button" class="action-link" id="copyMdBtn">Copy MD</button>
+          <button type="button" class="action-link" id="downloadMdBtn">Download .md</button>
+          <button type="button" class="action-link" id="downloadJsonBtn">Download .json</button>
+        </div>
+      </div>
+
+      <div class="sig-banner" id="sigBanner">
+        <div class="sig-banner-main">
+          <strong id="sigSummaryTitle">Awaiting audit</strong>
+          <p id="sigSummaryText">Upload a file or run an audit to inspect signature validity and RFC 8725 claims.</p>
+        </div>
+        <div class="sig-banner-meta" id="sigMeta"></div>
+      </div>
+
+      <div class="tab-panel" id="panel-findings">
+        <div class="findings-stream" id="findingsStream"></div>
+      </div>
+
+      <div class="tab-panel" id="panel-claims" hidden>
+        <div class="claims-grid">
+          <div class="claims-col">
+            <h3>Protected header</h3>
+            <pre class="code-block" id="headerJson">{}</pre>
+          </div>
+          <div class="claims-col">
+            <h3>Payload claims</h3>
+            <pre class="code-block" id="payloadJson">{}</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-snippets" hidden>
+        <div class="snippet-stack">
+          <div class="snippet-block">
+            <div class="snippet-head">
+              <h3>Node.js (jose remote JWKS)</h3>
+              <button type="button" class="action-link" data-copy-snippet="node">Copy</button>
+            </div>
+            <pre class="code-block" id="snippetNode"></pre>
+          </div>
+          <div class="snippet-block">
+            <div class="snippet-head">
+              <h3>PHP 8.2 OpenSSL checklist</h3>
+              <button type="button" class="action-link" data-copy-snippet="php">Copy</button>
+            </div>
+            <pre class="code-block" id="snippetPhp"></pre>
+          </div>
+          <div class="snippet-block">
+            <div class="snippet-head">
+              <h3>Nginx header buffer guard</h3>
+              <button type="button" class="action-link" data-copy-snippet="nginx">Copy</button>
+            </div>
+            <pre class="code-block" id="snippetNginx"></pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="tab-panel" id="panel-report" hidden>
+        <pre class="code-block" id="markdownPreview"></pre>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
